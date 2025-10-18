@@ -1,0 +1,161 @@
+import re
+import math
+import wikipedia
+import logging
+import asyncio
+import sys
+from datetime import datetime
+import aiohttp
+
+from aiogram import Bot, Dispatcher, F
+from aiogram.types import Message, ReplyKeyboardMarkup, KeyboardButton
+from aiogram.enums import ParseMode
+from aiogram.client.default import DefaultBotProperties
+
+# 🔹 Token (sizniki bilan almashtiring)
+BOT_TOKEN = "8271799655:AAHG5UsT2kDfLLjllOU9EnIlW4HIIr-AB6Y"
+# 🔹 OpenWeatherMap API kalitingizni bu yerga kiriting
+API_KEY = "07411ca6e3987dd97b5abbcd6b98ac23"
+
+# Wikipedia sozlamasi
+wikipedia.set_lang("uz")
+
+# Dispatcher
+dp = Dispatcher()
+
+# 🔹 Asosiy menyu tugmalari
+main_keyboard = ReplyKeyboardMarkup(
+    keyboard=[
+        [KeyboardButton(text="📚 Wikipedia qidirish")],
+        [KeyboardButton(text="🔢 Misol yechish")],
+        [KeyboardButton(text="🌤 Ob-havo"), KeyboardButton(text="📅 Bugungi sana")]
+    ],
+    resize_keyboard=True
+)
+
+# 🔹 Ona tili javoblari
+onatili_answers = {
+    "ona tili nima": "Ona tili — inson tug'ilib o'sib-ulg'aygan, birinchi marta so'zlashgan tilidir.",
+    "alisher navoiy kim": "Alisher Navoiy — o'zbek adabiyoti va madaniyatining buyuk namoyandasi, shoir va mutafakkir.",
+    "ot so'z turkumi": "Ot — mustaqil so'z turkumi, predmetni bildiradi.",
+    "fe'l so'z turkumi": "Fe'l — harakatni, holatni bildiruvchi mustaqil so'z turkumi.",
+    "sifat so'z turkumi": "Sifat — predmetning belgisini bildiruvchi mustaqil so'z turkumi."
+}
+
+# 🔹 Ob-havo olish funksiyasi
+async def get_weather(city):
+    url = f"https://api.openweathermap.org/data/2.5/weather?q={city}&appid={API_KEY}&units=metric&lang=uz"
+    async with aiohttp.ClientSession() as session:
+        async with session.get(url) as response:
+            if response.status == 200:
+                data = await response.json()
+                name = data["name"]
+                temp = data["main"]["temp"]
+                desc = data["weather"][0]["description"]
+                humidity = data["main"]["humidity"]
+                wind = data["wind"]["speed"]
+                return (
+                    f"🌦 {name} ob-havosi:\n"
+                    f"Harorat: {temp}°C\n"
+                    f"Holat: {desc.capitalize()}\n"
+                    f"Namlik: {humidity}%\n"
+                    f"Shamol tezligi: {wind} m/s"
+                )
+            else:
+                return "❌ Shahar topilmadi, iltimos to‘g‘ri nom kiriting."
+
+# 🔹 /start komandasi
+@dp.message(F.text == "/start")
+async def start_message(message: Message):
+    await message.answer(
+        "👋 Salom, foydalanuvchi!\nMen sizga yordam berish uchun tayyorman 😊\n\n"
+        "📚 Wikipedia - ma'lumot qidirish uchun\n"
+        "🔢 Misol yechish - matematik misollarni yechish uchun\n"
+        "🌤 Ob-havo - shahar ob-havosini bilish uchun\n"
+        "📅 Bugungi sana - hozirgi sana va haftaning kunini bilish uchun",
+        reply_markup=main_keyboard
+    )
+
+# 🔹 Asosiy handler
+@dp.message(F.text)
+async def handle_message(message: Message):
+    text = (message.text or "").lower().strip()
+
+    # Menyu tugmalari
+    if text == "📚 wikipedia qidirish":
+        await message.answer("Qidirmoqchi bo'lgan mavzuni kiriting:", reply_markup=main_keyboard)
+        return
+
+    if text == "🔢 misol yechish":
+        await message.answer(
+            "Matematik ifodani kiriting:\n"
+            "Masalan: 2+2, sqrt(16), sin(30)\n"
+            "Mavjud operatorlar: +, -, *, /, ^, sqrt, sin, cos, tan, log",
+            reply_markup=main_keyboard
+        )
+        return
+
+    if text == "🌤 ob-havo":
+        await message.answer("Qaysi shahar ob-havosini bilmoqchisiz?\nMasalan: ob-havo Toshkent", reply_markup=main_keyboard)
+        return
+
+    if text.startswith("ob-havo "):
+        shahar = text.replace("ob-havo ", "").strip()
+        javob = await get_weather(shahar)
+        await message.answer(javob, reply_markup=main_keyboard)
+        return
+
+    if text == "📅 bugungi sana":
+        hozir = datetime.now()
+        hafta_kuni = hozir.strftime("%A")
+        hafta_kuni_uz = {
+            "Monday": "Dushanba",
+            "Tuesday": "Seshanba",
+            "Wednesday": "Chorshanba",
+            "Thursday": "Payshanba",
+            "Friday": "Juma",
+            "Saturday": "Shanba",
+            "Sunday": "Yakshanba"
+        }[hafta_kuni]
+        sana = hozir.strftime("%d-%m-%Y")
+        await message.answer(f"📅 Bugun: {hafta_kuni_uz}, {sana}", reply_markup=main_keyboard)
+        return
+
+    # Ona tili javoblari
+    if text in onatili_answers:
+        await message.answer(onatili_answers[text], reply_markup=main_keyboard)
+        return
+
+    # Matematik ifodalar
+    try:
+        math_ops = ['+', '-', '*', '/', '^', 'sqrt', 'sin', 'cos', 'tan', 'log']
+        if any(op in text for op in math_ops) and re.search(r'\d', text):
+            expr = text.replace('^', '**')
+            for func in ['sqrt', 'sin', 'cos', 'tan', 'log']:
+                expr = re.sub(r'\b' + re.escape(func) + r'\b', f"math.{func}", expr)
+            natija = eval(expr, {"math": math, "__builtins__": {}})
+            await message.answer(f"Natija: {natija}", reply_markup=main_keyboard)
+            return
+    except Exception as e:
+        await message.answer(f"⚠️ Xato: faqat to‘g‘ri matematik ifoda kiriting.\n{e}", reply_markup=main_keyboard)
+        return
+
+    # Wikipedia qidirish
+    try:
+        page = wikipedia.page(text)
+        response = f"{page.title}\n\n{page.summary[:3600]}\n\nTo‘liq: {page.url}"
+        await message.answer(response, reply_markup=main_keyboard)
+        return
+    except Exception:
+        await message.answer(
+            "❌ Ma'lumot topilmadi. Iltimos, mavzuni aniqroq yozing yoki boshqa so‘zni sinab ko‘ring.",
+            reply_markup=main_keyboard
+        )
+
+# 🔹 Asosiy ishga tushirish
+async def main():
+    bot = Bot(token=BOT_TOKEN, default=DefaultBotProperties(parse_mode=ParseMode.HTML))
+    await dp.start_polling(bot)
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, stream=sys.stdout)
+    asyncio.run(main())
